@@ -1,0 +1,7 @@
+{
+  "name": "StrikeZero.Tests",
+  "includePlatforms": ["Editor"],
+  "references": ["StrikeZero.Runtime"],
+  "optionalUnityReferences": ["TestAssemblies"],
+  "autoReferenced": false
+}

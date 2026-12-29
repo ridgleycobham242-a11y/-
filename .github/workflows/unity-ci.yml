@@ -1,100 +1,187 @@
-name: StrikeZero Unity Cloud CI
-
+name: STRIKE-ZERO / Unity 6
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       target_platform:
-        description: 'Build target (WebGL or StandaloneWindows64)'
-        required: false
-        default: 'WebGL'
         type: choice
-        options:
-          - WebGL
-          - StandaloneWindows64
-  push:
-    branches: [ main ]
-
+        description: Player target
+        options: [WebGL, StandaloneWindows64]
+        default: WebGL
+      request_alf:
+        type: boolean
+        description: 'Private repos only: manual-license diagnostics, NOT Personal or a build'
+        default: false
+permissions:
+  contents: read
+env:
+  EDITOR_VERSION: 6000.0.85f2
+  TARGET_PLATFORM: ${{ inputs.target_platform || 'WebGL' }}
 jobs:
-  unity-ci:
-    name: Unzip + Activate / Test & Capture
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  verify:
+    name: License preflight / EditMode / Player / images
+    if: ${{ !inputs.request_alf }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Unzip StrikeZeroUnity_CI_Source.zip
-        run: |
-          mkdir -p StrikeZeroUnity
-          unzip -oq StrikeZeroUnity_CI_Source.zip -d StrikeZeroUnity
-
-      - name: Check Unity license secret
-        id: license_check
+      - name: Validate all Personal license secrets (names only)
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        shell: python
         run: |
-          if [ -n "$UNITY_LICENSE" ]; then
-            echo "has_license=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_license=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Request Activation File (.alf)
-        id: getManualLicenseFile
-        if: steps.license_check.outputs.has_license == 'false'
-        uses: game-ci/unity-request-activation-file@v2
+          import os, xml.etree.ElementTree as ET
+          missing = [k for k in ('UNITY_LICENSE','UNITY_EMAIL','UNITY_PASSWORD') if not os.environ.get(k, '').strip()]
+          if missing:
+              raise SystemExit('::error::Missing ' + ', '.join(missing) + '. Personal: Unity Hub > Licenses > Add > Get a free personal license. See https://game.ci/docs/github/activation/')
+          try:
+              root = ET.fromstring(os.environ['UNITY_LICENSE'].strip().lstrip('\ufeff'))
+          except ET.ParseError:
+              raise SystemExit('::error::UNITY_LICENSE must contain the full Unity_lic.ulf XML, not a path, ALF or base64.')
+          if root.tag.split('}')[-1].lower() != 'root' and 'license' not in root.tag.lower():
+              raise SystemExit('::error::Check ULF root element. Supply Unity_lic.ulf from Hub.')
+      - uses: actions/checkout@v5
         with:
-          unityVersion: 6000.0.85f2
-
-      - name: Upload activation file (.alf)
-        if: steps.license_check.outputs.has_license == 'false'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Unity_6000.0.85f2_alf
-          path: ${{ steps.getManualLicenseFile.outputs.filePath }}
-
-      - name: Cache Unity Library
-        if: steps.license_check.outputs.has_license == 'true'
+          lfs: true
+          persist-credentials: false
+      - name: Locate project and validate project version
+        id: project
+        shell: python
+        run: |
+          from pathlib import Path
+          import os, zipfile, stat
+          ver = Path('ProjectSettings/ProjectVersion.txt')
+          base = Path('StrikeZeroUnity')
+          if ver.is_file():
+              base = Path('.')
+          elif not (base / ver).is_file():
+              archive = Path('StrikeZeroUnity_CI_Source.zip')
+              if not archive.is_file() or base.exists():
+                  raise SystemExit('::error::Expected a Unity project at root or StrikeZeroUnity/, or the source ZIP at root without a conflicting directory.')
+              with zipfile.ZipFile(archive) as z:
+                  for i in z.infolist():
+                      f = Path(i.filename)
+                      if f.is_absolute() or '..' in f.parts or '\\' in i.filename or stat.S_ISLNK(i.external_attr >> 16):
+                          raise SystemExit('::error::Unsafe archive entry')
+                  if ver.as_posix() not in z.namelist():
+                      raise SystemExit('::error::ZIP must contain Assets, Packages, ProjectSettings directly, not a wrapper folder.')
+                  z.extractall(base)
+          for name in ('Packages/manifest.json','ci/check.py','Assets/_Project/Scripts/Editor/StrikeZeroAutoBuilder.cs'):
+              if not (base / name).is_file(): raise SystemExit('::error::Missing ' + name + ' — update the CI source package too.')
+          if ('m_EditorVersion: ' + os.environ['EDITOR_VERSION']) not in (base / ver).read_text().splitlines():
+              raise SystemExit('::error::Editor version mismatch')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out: print('path=' + str(base), file=out)
+      - name: Select published target image, never downgrade the editor
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$TARGET_PLATFORM" in
+            WebGL) module=webgl;;
+            StandaloneWindows64) module=windows-mono;;
+            *) exit 2;;
+          esac
+          for major in 3 4; do
+            image="unityci/editor:ubuntu-${EDITOR_VERSION}-${module}-${major}"
+            if docker manifest inspect "$image" >/dev/null; then
+              echo "ref=$image" >> "$GITHUB_OUTPUT"; echo "Using $image"; exit 0
+            fi
+          done
+          echo "::error::Neither editor manifest could be verified. Check Docker Hub availability, tag publication, and rate limits."; exit 1
+      - name: Cache imported Library
         uses: actions/cache@v4
         with:
-          path: StrikeZeroUnity/Library
-          key: Library-${{ hashFiles('StrikeZeroUnity/Assets/**', 'StrikeZeroUnity/Packages/**', 'StrikeZeroUnity/ProjectSettings/**') }}
-          restore-keys: |
-            Library-
-
-      - name: Run EditMode Tests
-        if: steps.license_check.outputs.has_license == 'true'
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          path: ${{ steps.project.outputs.path }}/Library
+          key: sz-${{ runner.os }}-${{ env.EDITOR_VERSION }}-${{ env.TARGET_PLATFORM }}-${{ hashFiles('**/Packages/manifest.json', '**/ProjectSettings/**', '**/Assets/**') }}
+      - name: Run actual EditMode tests
         uses: game-ci/unity-test-runner@v4
-        with:
-          projectPath: StrikeZeroUnity
-          unityVersion: 6000.0.85f2
-          testMode: EditMode
-          artifactsPath: TestArtifacts
-
-      - name: Build & Capture 1280x720 Shots
-        if: steps.license_check.outputs.has_license == 'true'
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        uses: game-ci/unity-builder@v4
         with:
-          projectPath: StrikeZeroUnity
-          unityVersion: 6000.0.85f2
-          targetPlatform: ${{ inputs.target_platform || 'WebGL' }}
+          projectPath: ${{ steps.project.outputs.path }}
+          unityVersion: ${{ env.EDITOR_VERSION }}
+          customImage: ${{ steps.image.outputs.ref }}
+          testMode: editmode
+          coverageEnabled: false
+          artifactsPath: TestArtifacts
+      - name: Reject zero tests, skips or failures
+        run: python3 "${{ steps.project.outputs.path }}/ci/check.py" tests TestArtifacts "${{ steps.project.outputs.path }}"
+      - name: Build Player and capture URP (graphics device required)
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: ${{ steps.project.outputs.path }}
+          unityVersion: ${{ env.EDITOR_VERSION }}
+          customImage: ${{ steps.image.outputs.ref }}
+          targetPlatform: ${{ env.TARGET_PLATFORM }}
           buildMethod: StrikeZero.Editor.StrikeZeroAutoBuilder.BatchBuildAndCapture
           buildsPath: Builds
-
-      - name: Upload Tests, Shots & Build
-        if: steps.license_check.outputs.has_license == 'true' && always()
+          buildName: StrikeZero
+          versioning: None
+          allowDirtyBuild: true
+          enableGpu: true
+      - name: Verify Player and compare the two captures
+        run: python3 "${{ steps.project.outputs.path }}/ci/check.py" outputs "${{ steps.project.outputs.path }}/Builds" "$TARGET_PLATFORM"
+      - name: Preserve test reports and diagnostic shots even on failure
+        if: ${{ always() && steps.project.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: strike-zero-unity-outputs
+          name: diagnostics-${{ env.TARGET_PLATFORM }}
           path: |
-            TestArtifacts
-            StrikeZeroUnity/Builds/VerifyShots
-            Builds
+            TestArtifacts/**/*.xml
+            ${{ steps.project.outputs.path }}/TestArtifacts/**/*.xml
+            ${{ steps.project.outputs.path }}/Builds/VerifyShots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Deliver validated Player
+        uses: actions/upload-artifact@v4
+        with:
+          name: StrikeZero-${{ env.TARGET_PLATFORM }}
+          path: ${{ steps.project.outputs.path }}/Builds/Player/${{ env.TARGET_PLATFORM }}/
+          if-no-files-found: error
+          retention-days: 7
+  manual-activation-diagnostic:
+    name: Manual request only (no test or build)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.request_alf }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Private repositories and eligible non-Personal licenses only
+        env:
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          test "$IS_PRIVATE" = true || { echo '::error::ALF contains machine identifiers. Do not publish it. For Personal use Hub and the normal build.'; exit 1; }
+      - name: Ask the specified Editor for its manual activation request
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir activation
+          for major in 3 4; do
+            image="unityci/editor:ubuntu-${EDITOR_VERSION}-base-${major}"
+            if docker manifest inspect "$image" >/dev/null; then break; fi
+            image=''
+          done
+          test -n "$image" || { echo '::error::No verified base image available'; exit 1; }
+          docker pull "$image"
+          timeout 180s docker run --rm -v "$PWD/activation:/activation" -w /activation \
+            --entrypoint /opt/unity/Editor/Unity "$image" -batchmode -nographics -quit \
+            -createManualActivationFile -logFile /activation/editor.log
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          files = list(pathlib.Path('activation').glob('*.alf'))
+          if len(files)!=1 or files[0].stat().st_size<64 or not len(ET.parse(files[0]).getroot()):
+              raise SystemExit('::error::No single usable ALF from this editor/license combination.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-request-not-a-license
+          path: activation/*.alf
+          if-no-files-found: error
+          retention-days: 1

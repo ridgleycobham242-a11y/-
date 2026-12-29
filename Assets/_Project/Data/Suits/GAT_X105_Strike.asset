@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 32e122eb934c24342be20a3e7dd976c8, type: 3}
+  m_Name: GAT_X105_Strike
+  m_EditorClassIdentifier: 
+  suitId: GAT-X105
+  displayName: "GAT-X105 \u5F3A\u88AD\u9AD8\u8FBE"
+  modelPrefab: {fileID: 8771091787928289351, guid: 1521fb1c7dfc11341bc508795a747b92, type: 3}
+  maxHp: 220
+  baseAccel: 45
+  baseMaxSpeed: 16
+  baseBoostMax: 100
+  powerArmorType: 0
+  defaultPack: {fileID: 11400000, guid: e1fcc05d2090de94ebad24899e64b7c0, type: 2}

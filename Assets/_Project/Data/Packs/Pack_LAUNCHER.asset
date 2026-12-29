@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 0}
+  m_Name: Pack_LAUNCHER
+  m_EditorClassIdentifier: StrikeZero.Runtime:StrikeZero.Data:StrikerPackDataSO
+  packId: 3
+  modelCode: AQM/E-X03
+  displayName: "\u70AE\u88C5\u5F3A\u88AD"
+  suitVariantPrefab: {fileID: 8771091787928289351, guid: 7139ff3473c3c2f44ba48fd02a2e5258, type: 3}
+  massMult: 1.18
+  maxBattery: 100
+  externalBatteryCount: 0
+  drainRate: 1.45
+  redLockRange: 36
+  directMultShoot: 1.35
+  directMultCharge: 1.55
+  directMultMelee: 2.2
+  moves: []
