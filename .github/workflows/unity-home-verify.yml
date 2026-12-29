@@ -1,0 +1,61 @@
+name: STRIKE-ZERO / home Windows verify
+
+# Owner-pushed main only: no pull_request or untrusted fork jobs on this runner.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-windows:
+    runs-on: [self-hosted, windows, unity-home]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Create output directories
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force TestArtifacts, D:\unitytmp | Out-Null
+      - name: Unity 6000.0.85f2 EditMode
+        shell: pwsh
+        run: |
+          $project = (Get-Location).Path
+          $env:TEMP = 'D:\unitytmp'; $env:TMP = 'D:\unitytmp'
+          $env:UNITY_BURST_DISABLE_COMPILATION = '1'
+          $args = @('-batchmode','-projectPath',$project,'-runTests','-testPlatform','editmode','-testResults',"$project\TestArtifacts\EditModeResults.xml",'-logFile',"$project\TestArtifacts\unity-test.log")
+          $p = Start-Process -FilePath 'D:\unity6000\Editor\Unity.exe' -ArgumentList $args -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          python ci/check.py tests TestArtifacts "$project"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Unity capture and Windows Player build
+        shell: pwsh
+        run: |
+          $project = (Get-Location).Path
+          $env:TEMP = 'D:\unitytmp'; $env:TMP = 'D:\unitytmp'
+          $env:UNITY_BURST_DISABLE_COMPILATION = '1'
+          $args = @('-batchmode','-projectPath',$project,'-executeMethod','StrikeZero.Editor.StrikeZeroAutoBuilder.BatchBuildAndCapture','-buildTarget','StandaloneWindows64','-force-d3d11','--burst-disable-compilation','-logFile',"$project\TestArtifacts\unity-build.log",'-quit')
+          $p = Start-Process -FilePath 'D:\unity6000\Editor\Unity.exe' -ArgumentList $args -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          python ci/check.py outputs "$project\Builds" StandaloneWindows64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: home-windows-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            TestArtifacts/*.xml
+            TestArtifacts/*.log
+            Builds/VerifyShots/*.png
+      - name: Deliver Player
+        uses: actions/upload-artifact@v4
+        with:
+          name: StrikeZero-Windows-home-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 7
+          path: Builds/Player/StandaloneWindows64/
