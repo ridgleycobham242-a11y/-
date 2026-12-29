@@ -16,11 +16,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Create output directories
-        shell: pwsh
+        shell: powershell
         run: |
           New-Item -ItemType Directory -Force TestArtifacts, D:\unitytmp | Out-Null
       - name: Unity 6000.0.85f2 EditMode
-        shell: pwsh
+        shell: powershell
         run: |
           $project = (Get-Location).Path
           $env:TEMP = 'D:\unitytmp'; $env:TMP = 'D:\unitytmp'
@@ -31,7 +31,7 @@ jobs:
           python ci/check.py tests TestArtifacts "$project"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Unity capture and Windows Player build
-        shell: pwsh
+        shell: powershell
         run: |
           $project = (Get-Location).Path
           $env:TEMP = 'D:\unitytmp'; $env:TMP = 'D:\unitytmp'
